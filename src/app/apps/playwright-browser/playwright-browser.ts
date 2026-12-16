@@ -14,7 +14,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {OsState} from '../../core/services/os-state';
 import {AtmosAudio} from '../../core/services/atmos-audio';
 import {getAppDefinition} from '../../core/data/apps-catalog';
-import {OsFolder} from '../../core/models/os-types';
+import {OsFolder, SurroundFormatId} from '../../core/models/os-types';
 
 interface ContextMenuState {
   open: boolean;
@@ -176,11 +176,64 @@ interface ContextMenuState {
           </button>
         </form>
 
-        <div class="flex items-center gap-1.5 text-[11px]" style="color: var(--os-muted);">
-          <mat-icon class="!text-[14px] !w-3.5 !h-3.5" style="color: var(--os-accent);">surround_sound</mat-icon>
-          <span class="whitespace-nowrap">Atmos {{ atmos.preset() }}</span>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]" style="color: var(--os-muted);">
+          <button
+            type="button"
+            (click)="toggleBrowserAudioMute()"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium"
+            [style.border-color]="!atmos.browserAudioMuted() ? 'var(--os-accent)' : 'var(--os-border)'"
+            [style.background]="atmos.browserStreamActive() ? 'var(--os-accent-soft)' : 'var(--os-surface)'"
+            [style.color]="'var(--os-text)'"
+            [attr.aria-label]="atmos.browserAudioMuted() ? 'Unmute Browser Sound' : 'Mute Browser Sound'"
+            title="Toggle Playwright Chromium OpenAL Dolby Atmos Audio"
+          >
+            <mat-icon class="!text-[14px] !w-3.5 !h-3.5" style="color: var(--os-accent);">
+              {{ atmos.browserAudioMuted() ? 'volume_off' : 'surround_sound' }}
+            </mat-icon>
+            <span class="whitespace-nowrap">
+              {{ atmos.browserAudioMuted() ? 'Muted' : 'OpenAL' }}
+            </span>
+            @if (atmos.browserStreamActive()) {
+              <span
+                class="inline-block h-1.5 w-6 rounded-full overflow-hidden ml-0.5"
+                style="background: var(--os-bg);"
+              >
+                <span
+                  class="block h-full transition-all duration-75"
+                  [style.width.%]="atmos.browserAudioPeak() * 100"
+                  style="background: var(--os-accent);"
+                ></span>
+              </span>
+            }
+          </button>
+
+          <select
+            [value]="atmos.surroundFormat()"
+            (change)="onSurroundFormatChange($any($event.target).value)"
+            aria-label="Playwright Surround Format"
+            class="px-1.5 py-0.5 rounded-md border text-[11px] outline-none"
+            style="background: var(--os-bg); border-color: var(--os-border); color: var(--os-text);"
+          >
+            <option value="dolby-atmos-7.1.4">Dolby Atmos 7.1.4</option>
+            <option value="openal-hrtf-3d">OpenAL HRTF 3D</option>
+            <option value="cinema-5.1">Cinema 5.1</option>
+            <option value="binaural-stereo">Binaural Stereo</option>
+          </select>
+
+          <button
+            type="button"
+            (click)="runBrowserAtmosSoundTest()"
+            [disabled]="loading() || !sessionId()"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap disabled:opacity-40"
+            style="border-color: var(--os-border); background: var(--os-surface); color: var(--os-text);"
+            title="Inject and stream a live OpenAL + Dolby Atmos 7.1.4 test from Chromium"
+          >
+            <mat-icon class="!text-[14px] !w-3.5 !h-3.5" style="color: var(--os-accent);">graphic_eq</mat-icon>
+            <span>Atmos Test</span>
+          </button>
+
           <span aria-hidden="true">·</span>
-          <span class="truncate max-w-[220px]">{{ statusText() }}</span>
+          <span class="truncate max-w-[180px]">{{ statusText() }}</span>
         </div>
       </div>
 
@@ -417,6 +470,8 @@ export class PlaywrightBrowser {
     isFileInput: false,
   });
 
+  private audioSource: EventSource | null = null;
+
   appTitle(): string {
     return getAppDefinition(this.appId())?.name ?? 'Playwright Browser';
   }
@@ -443,6 +498,7 @@ export class PlaywrightBrowser {
 
     this.destroyRef.onDestroy(() => {
       window.removeEventListener('click', closeMenu);
+      this.disconnectAudioStream();
       const id = this.sessionId();
       if (id) {
         void fetch(`/api/browser/session/${encodeURIComponent(id)}`, {method: 'DELETE'}).catch(() => undefined);
@@ -454,6 +510,7 @@ export class PlaywrightBrowser {
     this.loading.set(true);
     this.errorMsg.set(null);
     this.statusText.set('Starting Chromium...');
+    this.disconnectAudioStream();
     try {
       const res = await fetch('/api/browser/session', {
         method: 'POST',
@@ -464,6 +521,7 @@ export class PlaywrightBrowser {
       if (!res.ok) throw new Error(data.error || 'Failed to open Playwright session');
       this.sessionId.set(data.sessionId);
       this.os.activeBrowserSessionId.set(data.sessionId);
+      this.connectAudioStream(data.sessionId);
       await this.applyView(data);
     } catch (err) {
       this.errorMsg.set(err instanceof Error ? err.message : 'Browser session error');
@@ -471,6 +529,70 @@ export class PlaywrightBrowser {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  private connectAudioStream(sessionId: string): void {
+    if (!this.isBrowser || typeof EventSource === 'undefined') return;
+    this.disconnectAudioStream();
+    const es = new EventSource(`/api/browser/session/${encodeURIComponent(sessionId)}/audio-stream`);
+    es.addEventListener('ready', () => {
+      this.atmos.browserAudioConnected.set(true);
+    });
+    es.addEventListener('pcm', (ev: Event) => {
+      const msg = ev as MessageEvent<string>;
+      try {
+        const chunk = JSON.parse(msg.data) as {
+          pcm16Base64: string;
+          sampleRate: number;
+          channels: number;
+          rms?: number;
+        };
+        if (chunk?.pcm16Base64) {
+          this.atmos.ingestBrowserPcmChunk(chunk.pcm16Base64, chunk.sampleRate, chunk.channels, chunk.rms);
+        }
+      } catch {
+        // Ignore invalid chunk JSON
+      }
+    });
+    es.addEventListener('ended', () => {
+      this.disconnectAudioStream();
+    });
+    this.audioSource = es;
+  }
+
+  private disconnectAudioStream(): void {
+    if (this.audioSource) {
+      this.audioSource.close();
+      this.audioSource = null;
+    }
+    this.atmos.browserAudioConnected.set(false);
+    this.atmos.browserStreamActive.set(false);
+  }
+
+  toggleBrowserAudioMute(): void {
+    this.atmos.unlockAudio();
+    this.atmos.setBrowserMuted(!this.atmos.browserAudioMuted());
+  }
+
+  onSurroundFormatChange(value: string): void {
+    this.atmos.unlockAudio();
+    const valid: SurroundFormatId[] = [
+      'dolby-atmos-7.1.4',
+      'openal-hrtf-3d',
+      'cinema-5.1',
+      'binaural-stereo',
+    ];
+    if (valid.includes(value as SurroundFormatId)) {
+      this.atmos.setSurroundFormat(value as SurroundFormatId);
+    }
+  }
+
+  runBrowserAtmosSoundTest(): void {
+    this.atmos.unlockAudio();
+    if (this.atmos.browserAudioMuted()) {
+      this.atmos.setBrowserMuted(false);
+    }
+    void this.sendAction({type: 'inject-atmos-sound-test'});
   }
 
   toggleUploadDrawer(): void {
@@ -566,6 +688,7 @@ export class PlaywrightBrowser {
 
   navigateToInput(ev: Event): void {
     ev.preventDefault();
+    this.atmos.unlockAudio();
     const url = this.urlInput().trim();
     if (!url) return;
     if (!this.sessionId()) {
@@ -577,6 +700,7 @@ export class PlaywrightBrowser {
 
   sendTypedText(ev: Event): void {
     ev.preventDefault();
+    this.atmos.unlockAudio();
     const text = this.typeInput();
     if (!text) return;
     this.typeInput.set('');
@@ -593,6 +717,7 @@ export class PlaywrightBrowser {
   }
 
   onViewportClick(ev: MouseEvent): void {
+    this.atmos.unlockAudio();
     const {x, y} = this.mapCoords(ev);
     this.atmos.playSpatialTone('click', ev.clientX / Math.max(1, window.innerWidth), ev.clientY / Math.max(1, window.innerHeight));
     void this.sendAction({type: 'click', x, y, button: 'left'});

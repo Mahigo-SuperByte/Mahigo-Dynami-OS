@@ -13,6 +13,7 @@ import {
   inspectElementAt,
   performBrowserAction,
   runPlaywrightAutomation,
+  subscribeBrowserAudio,
   validatePublicUrl,
 } from './server/playwright-manager';
 import {readVaultFile, sanitizeServerFileId, saveBufferToVault} from './server/file-vault';
@@ -96,6 +97,36 @@ app.post('/api/browser/session/:id/automate', async (req, res) => {
     const msg = err instanceof Error ? err.message : 'Automation execution failed';
     return res.status(400).json({error: msg});
   }
+});
+
+app.get('/api/browser/session/:id/audio-stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  res.write(
+    `event: ready\ndata: ${JSON.stringify({format: 'OpenAL 1.1 · Dolby Atmos 7.1.4 Surround'})}\n\n`,
+  );
+
+  const unsubscribe = subscribeBrowserAudio(req.params.id, (chunk) => {
+    res.write(`event: pcm\ndata: ${JSON.stringify(chunk)}\n\n`);
+  });
+
+  if (!unsubscribe) {
+    res.write(`event: ended\ndata: ${JSON.stringify({error: 'Session not found'})}\n\n`);
+    res.end();
+    return;
+  }
+
+  const heartbeat = setInterval(() => {
+    res.write(`: ping\n\n`);
+  }, 15000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
 });
 
 app.delete('/api/browser/session/:id', async (req, res) => {

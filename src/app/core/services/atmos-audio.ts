@@ -1,6 +1,7 @@
 import {Injectable, PLATFORM_ID, inject, signal} from '@angular/core';
 import {isPlatformBrowser} from '@angular/common';
-import {AtmosPresetId, AtmosSpeakerChannel} from '../models/os-types';
+import {AtmosPresetId, AtmosSpeakerChannel, SurroundFormatId} from '../models/os-types';
+import {decodePcm16Base64} from './pcm-decoder';
 
 const INITIAL_SPEAKERS: AtmosSpeakerChannel[] = [
   {id: 'FL', label: 'Front L', group: 'Front', x: -1.4, y: 0.2, z: -1.6, level: 0},
@@ -23,11 +24,16 @@ export class AtmosAudio {
 
   readonly enabled = signal(true);
   readonly preset = signal<AtmosPresetId>('cinema');
+  readonly surroundFormat = signal<SurroundFormatId>('dolby-atmos-7.1.4');
   readonly masterVolume = signal(0.68);
   readonly spatialWidth = signal(0.85);
   readonly subGain = signal(3);
   readonly airGain = signal(4);
   readonly ambientActive = signal(false);
+  readonly browserAudioConnected = signal(false);
+  readonly browserAudioMuted = signal(false);
+  readonly browserAudioPeak = signal(0);
+  readonly browserStreamActive = signal(false);
   readonly speakers = signal<AtmosSpeakerChannel[]>(INITIAL_SPEAKERS);
 
   private ctx: AudioContext | null = null;
@@ -35,9 +41,19 @@ export class AtmosAudio {
   private subFilter: BiquadFilterNode | null = null;
   private airFilter: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
+  private browserInputGain: GainNode | null = null;
+  private surroundBusGain: GainNode | null = null;
+  private heightBusGain: GainNode | null = null;
+  private lfeBusGain: GainNode | null = null;
+  private nextBrowserPlayTime = 0;
+  private streamIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private ambientOscillators: OscillatorNode[] = [];
   private ambientGain: GainNode | null = null;
   private decayTimer: ReturnType<typeof setInterval> | null = null;
+
+  unlockAudio(): void {
+    this.ensureContext();
+  }
 
   private ensureContext(): AudioContext | null {
     if (!this.isBrowser || !this.enabled()) return null;
@@ -63,17 +79,215 @@ export class AtmosAudio {
       this.compressor.ratio.value = 4;
 
       this.masterGainNode = this.ctx.createGain();
-      this.masterGainNode.gain.value = this.masterVolume() * 0.35;
+      this.masterGainNode.gain.value = this.masterVolume() * 0.45;
 
       this.subFilter.connect(this.airFilter);
       this.airFilter.connect(this.compressor);
       this.compressor.connect(this.masterGainNode);
       this.masterGainNode.connect(this.ctx.destination);
+
+      this.buildOpenAlAtmosBrowserMatrix(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => undefined);
     }
     return this.ctx;
+  }
+
+  private createSpeakerPanner(ctx: AudioContext, x: number, y: number, z: number): PannerNode {
+    const panner = ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.positionX.value = x;
+    panner.positionY.value = y;
+    panner.positionZ.value = z;
+    return panner;
+  }
+
+  private buildOpenAlAtmosBrowserMatrix(ctx: AudioContext): void {
+    if (!this.subFilter) return;
+
+    const input = ctx.createGain();
+    input.gain.value = this.browserAudioMuted() ? 0 : 1.05;
+    this.browserInputGain = input;
+
+    const splitter = ctx.createChannelSplitter(2);
+    input.connect(splitter);
+
+    // Front Left, Right, and Center (FL, FR, FC)
+    const flPanner = this.createSpeakerPanner(ctx, -1.4, 0.2, -1.6);
+    const frPanner = this.createSpeakerPanner(ctx, 1.4, 0.2, -1.6);
+    const fcGain = ctx.createGain();
+    fcGain.gain.value = 0.42;
+    const fcPanner = this.createSpeakerPanner(ctx, 0, 0.2, -1.8);
+
+    splitter.connect(flPanner, 0);
+    splitter.connect(frPanner, 1);
+    splitter.connect(fcGain, 0);
+    splitter.connect(fcGain, 1);
+    fcGain.connect(fcPanner);
+
+    flPanner.connect(this.subFilter);
+    frPanner.connect(this.subFilter);
+    fcPanner.connect(this.subFilter);
+
+    // Side & Rear Surrounds (SL, SR, RL, RR) with OpenAL HRTF decorrelation
+    const surroundGain = ctx.createGain();
+    this.surroundBusGain = surroundGain;
+
+    const slDelay = ctx.createDelay(0.1);
+    slDelay.delayTime.value = 0.014;
+    const srDelay = ctx.createDelay(0.1);
+    srDelay.delayTime.value = 0.016;
+    const rlDelay = ctx.createDelay(0.1);
+    rlDelay.delayTime.value = 0.024;
+    const rrDelay = ctx.createDelay(0.1);
+    rrDelay.delayTime.value = 0.027;
+
+    const slPanner = this.createSpeakerPanner(ctx, -1.8, 0.2, 0.1);
+    const srPanner = this.createSpeakerPanner(ctx, 1.8, 0.2, 0.1);
+    const rlPanner = this.createSpeakerPanner(ctx, -1.4, 0.2, 1.6);
+    const rrPanner = this.createSpeakerPanner(ctx, 1.4, 0.2, 1.6);
+
+    splitter.connect(slDelay, 0);
+    splitter.connect(srDelay, 1);
+    splitter.connect(rlDelay, 0);
+    splitter.connect(rrDelay, 1);
+
+    slDelay.connect(slPanner);
+    srDelay.connect(srPanner);
+    rlDelay.connect(rlPanner);
+    rrDelay.connect(rrPanner);
+
+    slPanner.connect(surroundGain);
+    srPanner.connect(surroundGain);
+    rlPanner.connect(surroundGain);
+    rrPanner.connect(surroundGain);
+    surroundGain.connect(this.subFilter);
+
+    // Dolby Atmos Height Bed (TFL, TFR, TRL, TRR)
+    const heightGain = ctx.createGain();
+    this.heightBusGain = heightGain;
+
+    const heightFilter = ctx.createBiquadFilter();
+    heightFilter.type = 'highpass';
+    heightFilter.frequency.value = 2200;
+
+    const heightDelayL = ctx.createDelay(0.1);
+    heightDelayL.delayTime.value = 0.018;
+    const heightDelayR = ctx.createDelay(0.1);
+    heightDelayR.delayTime.value = 0.021;
+
+    const tflPanner = this.createSpeakerPanner(ctx, -1.1, 1.6, -1.0);
+    const tfrPanner = this.createSpeakerPanner(ctx, 1.1, 1.6, -1.0);
+    const trlPanner = this.createSpeakerPanner(ctx, -1.1, 1.6, 1.0);
+    const trrPanner = this.createSpeakerPanner(ctx, 1.1, 1.6, 1.0);
+
+    input.connect(heightFilter);
+    heightFilter.connect(heightDelayL);
+    heightFilter.connect(heightDelayR);
+    heightDelayL.connect(tflPanner);
+    heightDelayR.connect(tfrPanner);
+    heightDelayL.connect(trlPanner);
+    heightDelayR.connect(trrPanner);
+
+    tflPanner.connect(heightGain);
+    tfrPanner.connect(heightGain);
+    trlPanner.connect(heightGain);
+    trrPanner.connect(heightGain);
+    heightGain.connect(this.subFilter);
+
+    // LFE (.1) Subwoofer Channel
+    const lfeGain = ctx.createGain();
+    this.lfeBusGain = lfeGain;
+    const lfeFilter = ctx.createBiquadFilter();
+    lfeFilter.type = 'lowpass';
+    lfeFilter.frequency.value = 115;
+    const lfePanner = this.createSpeakerPanner(ctx, 0, -0.8, -1.2);
+    input.connect(lfeFilter);
+    lfeFilter.connect(lfePanner);
+    lfePanner.connect(lfeGain);
+    lfeGain.connect(this.subFilter);
+
+    this.applySurroundFormatGains();
+  }
+
+  setSurroundFormat(format: SurroundFormatId): void {
+    this.surroundFormat.set(format);
+    this.applySurroundFormatGains();
+  }
+
+  setBrowserMuted(muted: boolean): void {
+    this.browserAudioMuted.set(muted);
+    if (this.browserInputGain) {
+      this.browserInputGain.gain.value = muted ? 0 : 1.05;
+    }
+  }
+
+  private applySurroundFormatGains(): void {
+    const fmt = this.surroundFormat();
+    const width = this.spatialWidth();
+    const sGain =
+      fmt === 'binaural-stereo'
+        ? 0.05
+        : fmt === 'openal-hrtf-3d'
+          ? 0.55 * width
+          : 0.45 * width;
+    const hGain = fmt === 'dolby-atmos-7.1.4' ? 0.42 * width : fmt === 'openal-hrtf-3d' ? 0.28 * width : 0;
+    const lfe = fmt === 'binaural-stereo' ? 0.15 : 0.52;
+
+    if (this.surroundBusGain) this.surroundBusGain.gain.value = sGain;
+    if (this.heightBusGain) this.heightBusGain.gain.value = hGain;
+    if (this.lfeBusGain) this.lfeBusGain.gain.value = lfe;
+  }
+
+  ingestBrowserPcmChunk(pcm16Base64: string, sampleRate: number, _channels: number, rmsHint?: number): void {
+    if (!this.enabled() || this.preset() === 'bypass' || this.browserAudioMuted()) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.browserInputGain) return;
+
+    try {
+      const {left, right, rms} = decodePcm16Base64(pcm16Base64);
+      if (left.length === 0) return;
+
+      const sr = Math.max(8000, Math.min(96000, Number(sampleRate) || ctx.sampleRate || 44100));
+      const buffer = ctx.createBuffer(2, left.length, sr);
+      buffer.copyToChannel(new Float32Array(left), 0);
+      buffer.copyToChannel(new Float32Array(right), 1);
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(this.browserInputGain);
+
+      const now = ctx.currentTime;
+      if (this.nextBrowserPlayTime < now || this.nextBrowserPlayTime > now + 0.35) {
+        this.nextBrowserPlayTime = now + 0.025;
+      }
+      src.start(this.nextBrowserPlayTime);
+      this.nextBrowserPlayTime += buffer.duration;
+
+      const energy = Math.min(1, Math.max(0.08, (rmsHint ?? rms) * 4.5));
+      this.browserAudioPeak.set(energy);
+      this.browserStreamActive.set(true);
+      if (this.streamIdleTimer) clearTimeout(this.streamIdleTimer);
+      this.streamIdleTimer = setTimeout(() => {
+        this.browserStreamActive.set(false);
+        this.browserAudioPeak.set(0);
+      }, 650);
+
+      // Animate live 7.1.4 array meters
+      const fmt = this.surroundFormat();
+      this.pulseSpeakerNear(-1.2, 0.2, -1.4, energy);
+      this.pulseSpeakerNear(1.2, 0.2, -1.4, energy);
+      if (fmt === 'dolby-atmos-7.1.4' || fmt === 'openal-hrtf-3d') {
+        this.pulseSpeakerNear(0, 1.4, 0, energy * 0.8);
+      }
+      if (fmt !== 'binaural-stereo') {
+        this.pulseSpeakerNear(0, -0.7, 0.6, energy * 0.72);
+      }
+    } catch {
+      // Ignore malformed audio chunk
+    }
   }
 
   setPreset(preset: AtmosPresetId): void {
@@ -111,13 +325,14 @@ export class AtmosAudio {
         break;
     }
     this.syncFilters();
+    this.applySurroundFormatGains();
   }
 
   setVolume(val: number): void {
     const clamped = Math.max(0, Math.min(1, val));
     this.masterVolume.set(clamped);
     if (this.masterGainNode) {
-      this.masterGainNode.gain.value = clamped * 0.35;
+      this.masterGainNode.gain.value = clamped * 0.45;
     }
   }
 
@@ -126,6 +341,7 @@ export class AtmosAudio {
     this.airGain.set(airDb);
     this.spatialWidth.set(width);
     this.syncFilters();
+    this.applySurroundFormatGains();
   }
 
   private syncFilters(): void {

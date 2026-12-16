@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePublicUrl} from './playwright-manager';
+import {OPENAL_DOLBY_ATMOS_INIT_SCRIPT, validatePublicUrl} from './playwright-manager';
 import {sanitizeFileName, sanitizeServerFileId, saveBufferToVault, readVaultFile} from './file-vault';
+import {decodePcm16Base64} from '../app/core/services/pcm-decoder';
 
 test('validatePublicUrl blocks loopback, private IPs, metadata, and non-http protocols', () => {
   assert.equal(validatePublicUrl('http://localhost:3000').ok, false);
@@ -31,4 +32,21 @@ test('file-vault sanitizes filenames and confines IDs against path traversal', (
   const loaded = readVaultFile(saved.serverFileId);
   assert.ok(loaded);
   assert.equal(loaded.buffer.toString('utf8'), 'Mahigo Dynami OS Test');
+});
+
+test('Playwright OpenAL Dolby Atmos init script parses cleanly and PCM16 decoder reconstructs stereo frames', () => {
+  assert.ok(OPENAL_DOLBY_ATMOS_INIT_SCRIPT.includes('MahigoOpenAL'));
+  assert.ok(OPENAL_DOLBY_ATMOS_INIT_SCRIPT.includes('Dolby Atmos 7.1.4'));
+  // Ensure init script parses as valid JS
+  assert.doesNotThrow(() => new Function(OPENAL_DOLBY_ATMOS_INIT_SCRIPT));
+
+  // Encode 2 stereo Int16 frames (+0.5 / -0.5)
+  const pcm = new Int16Array([16384, -16384, 16384, -16384]);
+  const b64 = Buffer.from(pcm.buffer).toString('base64');
+  const decoded = decodePcm16Base64(b64);
+  assert.equal(decoded.left.length, 2);
+  assert.equal(decoded.right.length, 2);
+  assert.ok(Math.abs(decoded.left[0] - 0.5) < 0.001);
+  assert.ok(Math.abs(decoded.right[0] + 0.5) < 0.001);
+  assert.ok(decoded.rms > 0.45);
 });

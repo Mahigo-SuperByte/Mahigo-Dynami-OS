@@ -118,6 +118,12 @@ export interface UserProfileRecord {
 
 export type AtmosPresetId = 'cinema' | 'music' | 'gaming' | 'voice' | 'studio' | 'bypass';
 
+export type SurroundFormatId =
+  | 'dolby-atmos-7.1.4'
+  | 'openal-hrtf-3d'
+  | 'cinema-5.1'
+  | 'binaural-stereo';
+
 export interface AtmosSpeakerChannel {
   id: string;
   label: string;

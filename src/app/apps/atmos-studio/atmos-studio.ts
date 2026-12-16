@@ -1,7 +1,7 @@
 import {ChangeDetectionStrategy, Component, inject} from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
 import {AtmosAudio} from '../../core/services/atmos-audio';
-import {AtmosPresetId} from '../../core/models/os-types';
+import {AtmosPresetId, SurroundFormatId} from '../../core/models/os-types';
 
 const PRESETS: {id: AtmosPresetId; label: string; detail: string}[] = [
   {id: 'cinema', label: 'Cinema', detail: 'Wide 7.1.4 spatial field with deep LFE warmth'},
@@ -12,6 +12,13 @@ const PRESETS: {id: AtmosPresetId; label: string; detail: string}[] = [
   {id: 'bypass', label: 'Bypass', detail: 'Mute spatial processing'},
 ];
 
+const SURROUND_FORMATS: {id: SurroundFormatId; label: string; detail: string}[] = [
+  {id: 'dolby-atmos-7.1.4', label: 'Dolby Atmos 7.1.4', detail: 'OpenAL HRTF + 4 Overhead Height Channels + LFE'},
+  {id: 'openal-hrtf-3d', label: 'OpenAL HRTF 3D', detail: 'Full binaural 360° object azimuth & elevation'},
+  {id: 'cinema-5.1', label: 'Cinema 5.1 Surround', detail: 'Front + Surround bed without overhead height'},
+  {id: 'binaural-stereo', label: 'Binaural Stereo', detail: 'Clean direct front stereo reference'},
+];
+
 @Component({
   selector: 'app-atmos-studio',
   imports: [MatIconModule],
@@ -20,9 +27,9 @@ const PRESETS: {id: AtmosPresetId; label: string; detail: string}[] = [
     <div class="h-full overflow-y-auto p-5 space-y-5" style="background: var(--os-bg); color: var(--os-text);">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-lg font-bold">Dolby Atmos 7.1.4 Spatial Engine</h2>
+          <h2 class="text-lg font-bold">OpenAL · Dolby Atmos 7.1.4 Spatial Engine</h2>
           <p class="text-xs" style="color: var(--os-muted);">
-            Real-time Web Audio HRTF 3D positioning across Browser &amp; all system windows
+            Real-time Web Audio HRTF 3D positioning across Playwright Chromium Browser &amp; all system windows
           </p>
         </div>
         <div class="flex items-center gap-2">
@@ -49,6 +56,38 @@ const PRESETS: {id: AtmosPresetId; label: string; detail: string}[] = [
         </div>
       </div>
 
+      <!-- Playwright Browser OpenAL Surround Bridge -->
+      <div
+        class="p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+        style="background: var(--os-surface); border-color: var(--os-border);"
+      >
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl flex items-center justify-center" style="background: var(--os-accent-soft);">
+            <mat-icon style="color: var(--os-accent);">surround_sound</mat-icon>
+          </div>
+          <div>
+            <div class="text-xs font-semibold">Playwright Chromium OpenAL Audio Bridge</div>
+            <div class="text-[11px]" style="color: var(--os-muted);">
+              {{
+                atmos.browserAudioConnected()
+                  ? (atmos.browserStreamActive() ? 'Streaming live PCM into 7.1.4 matrix' : 'Connected — listening for browser audio')
+                  : 'Open any Playwright Browser window to stream web & game audio'
+              }}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          (click)="atmos.setBrowserMuted(!atmos.browserAudioMuted())"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium"
+          [style.border-color]="!atmos.browserAudioMuted() ? 'var(--os-accent)' : 'var(--os-border)'"
+          style="background: var(--os-bg);"
+        >
+          <mat-icon class="!text-[15px] !w-4 !h-4">{{ atmos.browserAudioMuted() ? 'volume_off' : 'volume_up' }}</mat-icon>
+          <span>{{ atmos.browserAudioMuted() ? 'Unmute Browser' : 'Browser Audio Active' }}</span>
+        </button>
+      </div>
+
       <!-- 12-Channel Speaker Array -->
       <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
         @for (sp of atmos.speakers(); track sp.id) {
@@ -72,6 +111,25 @@ const PRESETS: {id: AtmosPresetId; label: string; detail: string}[] = [
             </div>
           </div>
         }
+      </div>
+
+      <!-- OpenAL / Dolby Atmos Surround Formats -->
+      <div>
+        <h3 class="text-xs font-semibold mb-2.5" style="color: var(--os-muted);">Surround Output Format</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          @for (f of formats; track f.id) {
+            <button
+              type="button"
+              (click)="atmos.setSurroundFormat(f.id)"
+              class="p-3 rounded-xl border text-left transition-colors"
+              [style.background]="atmos.surroundFormat() === f.id ? 'var(--os-accent-soft)' : 'var(--os-surface)'"
+              [style.border-color]="atmos.surroundFormat() === f.id ? 'var(--os-accent)' : 'var(--os-border)'"
+            >
+              <div class="text-xs font-semibold">{{ f.label }}</div>
+              <div class="text-[11px] mt-0.5" style="color: var(--os-muted);">{{ f.detail }}</div>
+            </button>
+          }
+        </div>
       </div>
 
       <!-- Presets -->
@@ -172,4 +230,5 @@ const PRESETS: {id: AtmosPresetId; label: string; detail: string}[] = [
 export class AtmosStudio {
   readonly atmos = inject(AtmosAudio);
   readonly presets = PRESETS;
+  readonly formats = SURROUND_FORMATS;
 }
