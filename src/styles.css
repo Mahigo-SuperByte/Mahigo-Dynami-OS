@@ -1,0 +1,88 @@
+@import url('https://fonts.googleapis.com/icon?family=Material+Icons');
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-display: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Default Azurite Dark Tokens */
+  --os-bg: #060b18;
+  --os-surface: #0d1629;
+  --os-surface-2: #14223d;
+  --os-border: rgba(110, 158, 255, 0.18);
+  --os-accent: #2563eb;
+  --os-accent-soft: rgba(37, 99, 235, 0.16);
+  --os-accent-contrast: #ffffff;
+  --os-secondary: #c97f4a;
+  --os-text: #eef4ff;
+  --os-muted: #93a6c8;
+  --os-wallpaper: url('/src/assets/images/wallpaper_azurite_crystal_1797430055386.jpg');
+  --os-scrim: rgba(6, 11, 24, 0.62);
+}
+
+html, body {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background-color: var(--os-bg);
+  color: var(--os-text);
+  transition: background-color 420ms cubic-bezier(0.16, 1, 0.3, 1), color 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono, code, pre {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.os-surface-transition {
+  transition:
+    background-color 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Custom Desktop Cursor: hide native system cursor everywhere including hovers, inputs, and background */
+.custom-cursor-active,
+.custom-cursor-active *,
+.custom-cursor-active *:hover,
+.custom-cursor-active a,
+.custom-cursor-active button,
+.custom-cursor-active input,
+.custom-cursor-active textarea,
+.custom-cursor-active select {
+  cursor: none !important;
+}
+
+/* Thin custom scrollbars inside OS windows */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--os-border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--os-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

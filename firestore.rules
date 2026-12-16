@@ -1,0 +1,196 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTheme(theme) {
+      return theme in [
+        'azurite', 'pearl', 'opal', 'obsidian', 'quartz', 'sapphire',
+        'ruby', 'aquamarine', 'lapis-lazuli', 'topaz', 'peridot',
+        'emerald', 'amethyst', 'rhodonium'
+      ];
+    }
+
+    function isValidFolder(folder) {
+      return folder in [
+        'Downloads', 'Documents', 'Scripts', 'Media', 'Browser Captures', 'Imported'
+      ];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'handle', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'handle', 'email', 'avatarGem', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 && data.handle.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('avatarGem' in data) || (data.avatarGem is string && data.avatarGem.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOsState(data) {
+      return data.keys().hasAll(['ownerId', 'theme', 'colorMode', 'cursorStyle', 'cursorEnabled', 'terminalTheme', 'atmosPreset', 'atmosEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'theme', 'colorMode', 'cursorStyle', 'cursorEnabled', 'terminalTheme', 'atmosPreset', 'atmosEnabled', 'windowCount', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.theme is string && isValidTheme(data.theme)
+        && data.colorMode is string && data.colorMode in ['dark', 'light']
+        && data.cursorStyle is string && data.cursorStyle in ['crystal', 'orbital', 'dot', 'crosshair']
+        && data.cursorEnabled is bool
+        && data.terminalTheme is string && data.terminalTheme.size() >= 1 && data.terminalTheme.size() <= 64
+        && data.atmosPreset is string && data.atmosPreset.size() >= 1 && data.atmosPreset.size() <= 64
+        && data.atmosEnabled is bool
+        && (!('windowCount' in data) || (data.windowCount is number && data.windowCount >= 0 && data.windowCount <= 25))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFileEntry(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'folder', 'mimeType', 'size', 'sourceApp', 'isExecutable', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'folder', 'mimeType', 'size', 'sourceApp', 'contentText', 'serverFileId', 'isExecutable', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.folder is string && isValidFolder(data.folder)
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.size is number && data.size >= 0 && data.size <= 50000000
+        && data.sourceApp is string && data.sourceApp.size() >= 1 && data.sourceApp.size() <= 100
+        && (!('contentText' in data) || (data.contentText is string && data.contentText.size() <= 50000))
+        && (!('serverFileId' in data) || (data.serverFileId is string && data.serverFileId.size() <= 160))
+        && data.isExecutable is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDynamicScript(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'kind', 'code', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'kind', 'description', 'code', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.kind is string && data.kind in ['js-function', 'zsh-script', 'playwright-auto']
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 50000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection test sentinel (read-only)
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Users Profile (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarGem', 'updatedAt']);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // OS Workspace State
+      match /osState/{stateId} {
+        allow get: if isValidId(userId) && isValidId(stateId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(stateId)
+          && isVerifiedOwner(userId)
+          && isValidOsState(incoming())
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(stateId)
+          && isVerifiedOwner(userId)
+          && isValidOsState(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'colorMode', 'cursorStyle', 'cursorEnabled',
+            'terminalTheme', 'atmosPreset', 'atmosEnabled', 'windowCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(stateId) && isVerifiedOwner(userId);
+      }
+
+      // File Manager Entries
+      match /files/{fileId} {
+        allow get: if isValidId(userId) && isValidId(fileId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(fileId)
+          && isVerifiedOwner(userId)
+          && isValidFileEntry(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(fileId)
+          && isVerifiedOwner(userId)
+          && isValidFileEntry(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'folder', 'mimeType', 'size', 'contentText', 'isExecutable', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(fileId) && isVerifiedOwner(userId);
+      }
+
+      // Dynamic JS & Zsh Scripts
+      match /scripts/{scriptId} {
+        allow get: if isValidId(userId) && isValidId(scriptId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(scriptId)
+          && isVerifiedOwner(userId)
+          && isValidDynamicScript(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(scriptId)
+          && isVerifiedOwner(userId)
+          && isValidDynamicScript(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'kind', 'description', 'code', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(scriptId) && isVerifiedOwner(userId);
+      }
+    }
+  }
+}

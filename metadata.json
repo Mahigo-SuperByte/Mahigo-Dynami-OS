@@ -1,0 +1,6 @@
+{
+  "name": "Mahigo Dynami OS",
+  "description": "An infinite dynamic and cool Web OS featuring custom themes, sleek WASM-like terminal, Playwright browser simulator, File Manager, AI assistant, and rich mini-apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

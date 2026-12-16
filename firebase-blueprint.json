@@ -1,0 +1,96 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Mahigo Dynami OS user account profile and identity.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "handle": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "avatarGem": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "handle", "createdAt", "updatedAt"]
+    },
+    "OsState": {
+      "title": "OsState",
+      "description": "Persisted Mahigo Dynami OS desktop state, theme, cursor, terminal, and Dolby Atmos preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "azurite", "pearl", "opal", "obsidian", "quartz", "sapphire",
+            "ruby", "aquamarine", "lapis-lazuli", "topaz", "peridot",
+            "emerald", "amethyst", "rhodonium"
+          ]
+        },
+        "colorMode": { "type": "string", "enum": ["dark", "light"] },
+        "cursorStyle": { "type": "string", "enum": ["crystal", "orbital", "dot", "crosshair"] },
+        "cursorEnabled": { "type": "boolean" },
+        "terminalTheme": { "type": "string", "maxLength": 64 },
+        "atmosPreset": { "type": "string", "maxLength": 64 },
+        "atmosEnabled": { "type": "boolean" },
+        "windowCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "theme", "colorMode", "cursorStyle", "cursorEnabled", "terminalTheme", "atmosPreset", "atmosEnabled", "updatedAt"]
+    },
+    "FileEntry": {
+      "title": "FileEntry",
+      "description": "File stored in Mahigo Dynami File Manager.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "folder": { "type": "string", "enum": ["Downloads", "Documents", "Scripts", "Media", "Browser Captures", "Imported"] },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "size": { "type": "number" },
+        "sourceApp": { "type": "string", "maxLength": 100 },
+        "contentText": { "type": "string", "maxLength": 50000 },
+        "serverFileId": { "type": "string", "maxLength": 160 },
+        "isExecutable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "folder", "mimeType", "size", "sourceApp", "isExecutable", "createdAt", "updatedAt"]
+    },
+    "DynamicScript": {
+      "title": "DynamicScript",
+      "description": "User-defined dynamic JavaScript function, Zsh local script, or Playwright automation script.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kind": { "type": "string", "enum": ["js-function", "zsh-script", "playwright-auto"] },
+        "description": { "type": "string", "maxLength": 300 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 50000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "kind", "code", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user account profile isolated per user ID."
+    },
+    "/users/{userId}/osState/{stateId}": {
+      "schema": { "$ref": "OsState" },
+      "description": "User OS workspace state and preferences."
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "FileEntry" },
+      "description": "User files managed in Mahigo File Manager."
+    },
+    "/users/{userId}/scripts/{scriptId}": {
+      "schema": { "$ref": "DynamicScript" },
+      "description": "User-created dynamic JS functions, Zsh scripts, and Playwright automations."
+    }
+  }
+}

@@ -1,0 +1,17 @@
+<app-custom-cursor
+  [enabled]="os.cursorEnabled()"
+  [cursorStyle]="os.cursorStyle()"
+/>
+
+@if (!os.authReady()) {
+  <div
+    class="h-screen w-screen flex items-center justify-center"
+    style="background: var(--os-bg); color: var(--os-text);"
+  >
+    <div class="text-sm font-medium">Initializing Mahigo Dynami OS...</div>
+  </div>
+} @else if (os.sessionStarted()) {
+  <app-desktop-shell />
+} @else {
+  <app-startup-auth />
+}
