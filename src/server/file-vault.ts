@@ -1,5 +1,5 @@
 import {mkdirSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
-import {join, resolve, sep, basename} from 'node:path';
+import {resolve, sep, basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 
 export interface VaultFileRecord {

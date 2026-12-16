@@ -128,7 +128,7 @@ interface ContextMenuState {
 
           <button
             type="button"
-            (click)="uploadDrawerOpen.update(v => !v)"
+            (click)="toggleUploadDrawer()"
             class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium whitespace-nowrap"
             [style.border-color]="uploadDrawerOpen() ? 'var(--os-accent)' : 'var(--os-border)'"
             style="background: var(--os-surface-2);"
@@ -140,7 +140,7 @@ interface ContextMenuState {
 
           <button
             type="button"
-            (click)="autoDrawerOpen.update(v => !v)"
+            (click)="toggleAutoDrawer()"
             class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium whitespace-nowrap"
             [style.border-color]="autoDrawerOpen() ? 'var(--os-accent)' : 'var(--os-border)'"
             [style.background]="autoDrawerOpen() ? 'var(--os-accent-soft)' : 'var(--os-surface-2)'"
@@ -247,13 +247,15 @@ interface ContextMenuState {
             <div class="relative w-full h-full flex items-center justify-center p-2">
               <img
                 #frameImg
+                tabindex="0"
                 [src]="screenshotSrc()"
                 [alt]="pageTitle() + ' Playwright Chromium viewport'"
                 referrerpolicy="no-referrer"
                 (click)="onViewportClick($event)"
+                (keydown.enter)="sendAction({type: 'key', key: 'Enter'})"
                 (contextmenu)="onViewportContextMenu($event)"
                 (wheel)="onViewportWheel($event)"
-                class="max-w-full max-h-full object-contain rounded-lg border shadow-md select-none"
+                class="max-w-full max-h-full object-contain rounded-lg border shadow-md select-none outline-none"
                 style="border-color: var(--os-border);"
               />
               @if (loading()) {
@@ -270,11 +272,14 @@ interface ContextMenuState {
           <!-- Right-Click Custom Playwright Context Menu -->
           @if (contextMenu().open) {
             <div
-              class="fixed z-[9999] w-60 rounded-xl border p-1.5 shadow-xl text-xs"
+              role="menu"
+              tabindex="-1"
+              class="fixed z-[9999] w-60 rounded-xl border p-1.5 shadow-xl text-xs outline-none"
               [style.left.px]="contextMenu().screenX"
               [style.top.px]="contextMenu().screenY"
               style="background: var(--os-surface); border-color: var(--os-border); color: var(--os-text);"
               (click)="$event.stopPropagation()"
+              (keydown.escape)="closeContextMenu()"
             >
               <div class="px-2.5 py-1.5 border-b text-[11px] truncate" style="border-color: var(--os-border); color: var(--os-muted);">
                 &lt;{{ contextMenu().tagName.toLowerCase() }}&gt; {{ contextMenu().selectorHint }}
@@ -468,6 +473,18 @@ export class PlaywrightBrowser {
     }
   }
 
+  toggleUploadDrawer(): void {
+    this.uploadDrawerOpen.update((v) => !v);
+  }
+
+  toggleAutoDrawer(): void {
+    this.autoDrawerOpen.update((v) => !v);
+  }
+
+  closeContextMenu(): void {
+    this.contextMenu.update((m) => ({...m, open: false}));
+  }
+
   private async applyView(view: {
     url?: string;
     title?: string;
@@ -475,7 +492,7 @@ export class PlaywrightBrowser {
     canGoBack?: boolean;
     canGoForward?: boolean;
     consoleLogs?: string[];
-    downloads?: Array<{
+    downloads?: {
       name: string;
       folder: OsFolder;
       mimeType: string;
@@ -484,7 +501,7 @@ export class PlaywrightBrowser {
       contentText: string;
       serverFileId: string;
       isExecutable: boolean;
-    }>;
+    }[];
     statusMessage?: string;
   }): Promise<void> {
     if (view.url) this.urlInput.set(view.url);

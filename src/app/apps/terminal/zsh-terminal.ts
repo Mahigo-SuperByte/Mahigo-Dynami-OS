@@ -37,13 +37,11 @@ interface TerminalLine {
       class="h-full flex flex-col font-mono text-xs overflow-hidden transition-colors duration-300"
       [style.background]="activeZshTheme().bg"
       [style.color]="activeZshTheme().fg"
-      (click)="focusInput()"
     >
       <!-- Terminal Header Controls -->
       <div
         class="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
         style="border-color: rgba(255,255,255,0.10); background: rgba(0,0,0,0.22);"
-        (click)="$event.stopPropagation()"
       >
         <div class="flex items-center gap-2">
           <span class="font-semibold">zsh (WASM · Oh My Zsh)</span>
@@ -79,7 +77,15 @@ interface TerminalLine {
       </div>
 
       <!-- Output Buffer -->
-      <div #scrollBox class="flex-1 overflow-y-auto p-3.5 space-y-1.5 leading-relaxed">
+      <div
+        #scrollBox
+        tabindex="0"
+        role="textbox"
+        aria-label="Terminal output and prompt area"
+        (click)="focusInput()"
+        (keydown.enter)="focusInput()"
+        class="flex-1 overflow-y-auto p-3.5 space-y-1.5 leading-relaxed outline-none"
+      >
         @for (line of lines(); track line.id) {
           <div class="whitespace-pre-wrap break-words">
             @if (line.prompt) {
@@ -144,7 +150,6 @@ interface TerminalLine {
       <div
         class="px-3 py-1.5 border-t flex items-center gap-2 overflow-x-auto text-[11px] shrink-0"
         style="border-color: rgba(255,255,255,0.10); background: rgba(0,0,0,0.18);"
-        (click)="$event.stopPropagation()"
       >
         <span class="opacity-65 shrink-0">Plugins: {{ pluginsLabel }}</span>
         <span class="opacity-40">|</span>

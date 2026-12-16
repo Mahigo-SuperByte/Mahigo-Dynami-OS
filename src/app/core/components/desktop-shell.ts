@@ -101,7 +101,7 @@ const DOCK_PINNED_IDS = [
         <div class="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            (click)="os.launcherOpen.update(v => !v)"
+            (click)="toggleLauncher()"
             class="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap transition-colors"
             [style.background]="os.launcherOpen() ? 'var(--os-accent)' : 'var(--os-surface-2)'"
             [style.color]="os.launcherOpen() ? 'var(--os-accent-contrast)' : 'var(--os-text)'"
@@ -245,15 +245,19 @@ const DOCK_PINNED_IDS = [
 
       <!-- Applications Launcher / Spotlight Overlay -->
       @if (os.launcherOpen()) {
-        <div
-          class="fixed inset-0 z-[7000] flex items-center justify-center p-4 sm:p-8 backdrop-blur-md"
-          style="background: rgba(4, 8, 18, 0.65);"
-          (click)="os.launcherOpen.set(false)"
-        >
+        <div class="fixed inset-0 z-[7000] flex items-center justify-center p-4 sm:p-8">
+          <button
+            type="button"
+            (click)="os.launcherOpen.set(false)"
+            aria-label="Close Applications Launcher"
+            class="absolute inset-0 w-full h-full backdrop-blur-md"
+            style="background: rgba(4, 8, 18, 0.65);"
+          ></button>
           <section
-            class="w-full max-w-5xl max-h-[82vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            class="relative z-10 w-full max-w-5xl max-h-[82vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
             style="background: var(--os-surface); border-color: var(--os-border);"
-            (click)="$event.stopPropagation()"
             aria-label="Applications Launcher"
           >
             <!-- Search & Categories -->
@@ -266,7 +270,6 @@ const DOCK_PINNED_IDS = [
                   (input)="appSearch.set($any($event.target).value)"
                   placeholder="Search Playwright web apps, system tools, or enter URL..."
                   aria-label="Search all apps"
-                  autofocus
                   class="flex-1 bg-transparent text-sm outline-none"
                   style="color: var(--os-text);"
                 />
@@ -338,7 +341,7 @@ const DOCK_PINNED_IDS = [
       >
         <button
           type="button"
-          (click)="os.launcherOpen.update(v => !v)"
+          (click)="toggleLauncher()"
           class="h-10 w-10 rounded-xl flex items-center justify-center shrink-0 transition-transform hover:scale-110"
           style="background: var(--os-accent); color: var(--os-accent-contrast);"
           aria-label="Toggle All Apps Drawer"
@@ -462,6 +465,14 @@ export class DesktopShell {
       clearInterval(timer);
       window.removeEventListener('keydown', onKey);
     });
+  }
+
+  toggleLauncher(): void {
+    this.os.launcherOpen.update((v) => !v);
+  }
+
+  toggleLauncher(): void {
+    this.os.launcherOpen.update((v) => !v);
   }
 
   iconFor(appId: string): string {
