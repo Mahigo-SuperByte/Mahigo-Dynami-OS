@@ -260,9 +260,11 @@ export class FileManager {
     });
   });
 
-  readonly selectedFile = computed(() => {
+  readonly selectedFile = computed<OsFileRecord | null>(() => {
     const id = this.selectedFileId();
-    return this.os.files().find((f) => f.id === id) ?? this.filteredFiles()[0] ?? null;
+    const list = this.os.files();
+    const filtered = this.filteredFiles();
+    return list.find((f) => f.id === id) ?? (filtered.length > 0 ? filtered[0] : null);
   });
 
   constructor() {

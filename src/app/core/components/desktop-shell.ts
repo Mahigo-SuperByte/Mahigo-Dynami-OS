@@ -471,10 +471,6 @@ export class DesktopShell {
     this.os.launcherOpen.update((v) => !v);
   }
 
-  toggleLauncher(): void {
-    this.os.launcherOpen.update((v) => !v);
-  }
-
   iconFor(appId: string): string {
     return getAppDefinition(appId)?.icon ?? 'apps';
   }
