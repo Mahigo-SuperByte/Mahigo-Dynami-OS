@@ -591,8 +591,71 @@ export async function performBrowserAction(
       break;
     }
     case 'wheel': {
-      await page.mouse.wheel(Number(action.deltaX) || 0, Number(action.deltaY) || 240);
+      const targetX = Math.max(0, Math.min(1200, Number.isFinite(Number(action.x)) ? Number(action.x) : 600));
+      const targetY = Math.max(0, Math.min(740, Number.isFinite(Number(action.y)) ? Number(action.y) : 370));
+      const rawDx = Number(action.deltaX);
+      const rawDy = Number(action.deltaY);
+      const dx = Number.isFinite(rawDx) ? rawDx : 0;
+      const dy = Number.isFinite(rawDy) ? rawDy : 240;
+
+      const beforePos = await page
+        .evaluate(
+          ([px, py]) => {
+            const docEl = document.scrollingElement || document.documentElement;
+            let el = document.elementFromPoint(px, py) as HTMLElement | null;
+            while (el && el !== document.body && el !== document.documentElement) {
+              const st = getComputedStyle(el);
+              const canY = (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+              const canX = (st.overflowX === 'auto' || st.overflowX === 'scroll') && el.scrollWidth > el.clientWidth;
+              if (canY || canX) {
+                return {docX: docEl.scrollLeft, docY: docEl.scrollTop, elX: el.scrollLeft, elY: el.scrollTop};
+              }
+              el = el.parentElement;
+            }
+            return {docX: docEl.scrollLeft, docY: docEl.scrollTop, elX: 0, elY: 0};
+          },
+          [targetX, targetY],
+        )
+        .catch(() => ({docX: 0, docY: 0, elX: 0, elY: 0}));
+
+      await page.mouse.move(targetX, targetY);
+      await page.mouse.wheel(dx, dy);
       await page.waitForTimeout(160);
+
+      if (dx !== 0 || dy !== 0) {
+        await page
+          .evaluate(
+            ([px, py, sdx, sdy, prev]) => {
+              const docEl = document.scrollingElement || document.documentElement;
+              let el = document.elementFromPoint(px, py) as HTMLElement | null;
+              let scrollTarget: HTMLElement | null = null;
+              while (el && el !== document.body && el !== document.documentElement) {
+                const st = getComputedStyle(el);
+                const canY = (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+                const canX = (st.overflowX === 'auto' || st.overflowX === 'scroll') && el.scrollWidth > el.clientWidth;
+                if (canY || canX) {
+                  scrollTarget = el;
+                  break;
+                }
+                el = el.parentElement;
+              }
+              const movedDoc = docEl.scrollTop !== prev.docY || docEl.scrollLeft !== prev.docX;
+              const movedEl = scrollTarget
+                ? scrollTarget.scrollTop !== prev.elY || scrollTarget.scrollLeft !== prev.elX
+                : false;
+              if (!movedDoc && !movedEl) {
+                if (scrollTarget) {
+                  scrollTarget.scrollBy({left: sdx, top: sdy, behavior: 'auto'});
+                } else {
+                  window.scrollBy({left: sdx, top: sdy, behavior: 'auto'});
+                }
+              }
+            },
+            [targetX, targetY, dx, dy, beforePos] as const,
+          )
+          .catch(() => undefined);
+        await page.waitForTimeout(80);
+      }
       break;
     }
     case 'type': {

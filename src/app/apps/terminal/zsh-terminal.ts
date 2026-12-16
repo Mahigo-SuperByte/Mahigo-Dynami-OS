@@ -80,7 +80,7 @@ interface TerminalLine {
       <div
         #scrollBox
         tabindex="0"
-        role="textbox"
+        role="region"
         aria-label="Terminal output and prompt area"
         (click)="focusInput()"
         (keydown.enter)="focusInput()"
@@ -122,9 +122,9 @@ interface TerminalLine {
             <span class="font-bold" [style.color]="activeZshTheme().syntaxCmd">❯</span>
           </div>
 
-          <div class="relative flex-1 min-w-0">
+          <div class="relative flex-1 min-w-0 min-h-[22px] leading-[22px]">
             <!-- Syntax Highlight + Autosuggestion Visual Layer -->
-            <div class="pointer-events-none whitespace-pre-wrap break-all" aria-hidden="true">
+            <div class="pointer-events-none whitespace-pre-wrap break-all min-h-[22px] leading-[22px]" aria-hidden="true">
               <span
                 [style.color]="tokens().validCmd ? activeZshTheme().syntaxCmd : activeZshTheme().syntaxError"
               >{{ tokens().cmd }}</span><span [style.color]="activeZshTheme().syntaxArg">{{ tokens().rest }}</span><span class="opacity-40">{{ suggestion() }}</span>
@@ -139,7 +139,7 @@ interface TerminalLine {
               aria-label="Zsh terminal command input"
               autocomplete="off"
               spellcheck="false"
-              class="absolute inset-0 w-full bg-transparent text-transparent caret-current outline-none"
+              class="absolute inset-0 w-full min-h-[22px] leading-[22px] bg-transparent text-transparent caret-current outline-none"
               [style.caret-color]="activeZshTheme().promptAccent"
             />
           </div>

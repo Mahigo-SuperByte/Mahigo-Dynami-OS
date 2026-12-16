@@ -1,6 +1,13 @@
 import {DestroyRef, Injectable, PLATFORM_ID, computed, effect, inject, signal} from '@angular/core';
 import {isPlatformBrowser} from '@angular/common';
-import {onAuthStateChanged, signInWithPopup, signOut, type User} from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -40,6 +47,28 @@ export interface OsToast {
 const LOCAL_STATE_KEY = 'mahigo_dynami_os_state_v1';
 const LOCAL_FILES_KEY = 'mahigo_dynami_os_files_v1';
 const LOCAL_SCRIPTS_KEY = 'mahigo_dynami_os_scripts_v1';
+const LOCAL_ACCOUNTS_KEY = 'mahigo_dynami_os_accounts_v1';
+const LOCAL_ACTIVE_SESSION_KEY = 'mahigo_dynami_os_active_user_v1';
+
+interface LocalStoredAccount {
+  uid: string;
+  displayName: string;
+  handle: string;
+  email: string;
+  avatarGem: GemstoneThemeId;
+  saltHex: string;
+  passwordHashHex: string;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPasswordWithSalt(password: string, saltHex: string): Promise<string> {
+  const data = new TextEncoder().encode(`${saltHex}:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(new Uint8Array(digest));
+}
 
 const STARTER_FILES: OsFileRecord[] = [
   {
@@ -125,6 +154,7 @@ export class OsState {
   readonly userProfile = signal<UserProfileRecord | null>(null);
   readonly needsOnboarding = signal(false);
   readonly sessionStarted = signal(false);
+  private creatingEmailAccount = false;
 
   // Appearance & Preferences
   readonly themeId = signal<GemstoneThemeId>('azurite');
@@ -270,12 +300,23 @@ export class OsState {
   }
 
   private initAuthListener(): void {
+    const activeLocal = this.readActiveLocalProfile();
+    if (activeLocal) {
+      this.userProfile.set(activeLocal);
+      this.themeId.set(activeLocal.avatarGem);
+      this.sessionStarted.set(true);
+      this.needsOnboarding.set(false);
+      this.authReady.set(true);
+      if (this.windows().length === 0) {
+        this.openDefaultWorkspaceWindows();
+      }
+    }
+
     const {auth} = getFirebaseClients();
     this.unsubAuth = onAuthStateChanged(auth, async (user) => {
       this.firebaseUser.set(user);
       if (!user) {
-        // Do not overwrite ?autostart=1 preview user
-        if (!this.userProfile()?.isGuestPreview) {
+        if (!this.userProfile()?.isGuestPreview && !this.readActiveLocalProfile()) {
           this.userProfile.set(null);
           this.needsOnboarding.set(false);
           this.sessionStarted.set(false);
@@ -284,29 +325,207 @@ export class OsState {
         return;
       }
 
+      if (this.creatingEmailAccount) {
+        this.authReady.set(true);
+        return;
+      }
+
       try {
         await this.loadUserWorkspaceFromFirestore(user);
       } catch (err) {
-        this.authError.set(err instanceof Error ? err.message : 'Unable to load cloud profile.');
+        this.authError.set(err instanceof Error ? err.message : 'Unable to load workspace profile.');
       } finally {
         this.authReady.set(true);
       }
     });
   }
 
-  async signInWithGoogle(): Promise<void> {
+  private readLocalAccounts(): LocalStoredAccount[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+      return raw ? (JSON.parse(raw) as LocalStoredAccount[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveLocalAccounts(accounts: LocalStoredAccount[]): void {
+    localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts.slice(0, 20)));
+  }
+
+  private readActiveLocalProfile(): UserProfileRecord | null {
+    try {
+      const raw = localStorage.getItem(LOCAL_ACTIVE_SESSION_KEY);
+      return raw ? (JSON.parse(raw) as UserProfileRecord) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async signInWithEmail(email: string, password: string): Promise<void> {
     if (!this.isBrowser) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      this.authError.set('Please enter your email and password.');
+      return;
+    }
+
     this.authBusy.set(true);
     this.authError.set(null);
     try {
-      const {auth, googleProvider} = getFirebaseClients();
-      await signInWithPopup(auth, googleProvider);
+      const {auth} = getFirebaseClients();
+      await signInWithEmailAndPassword(auth, cleanEmail, password);
       this.atmos.playSpatialTone('open');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      this.authError.set(msg);
+      const code = (err as {code?: string})?.code || '';
+      const accounts = this.readLocalAccounts();
+      const matched = accounts.find((a) => a.email === cleanEmail);
+
+      if (matched) {
+        const candidateHash = await hashPasswordWithSalt(password, matched.saltHex);
+        if (candidateHash === matched.passwordHashHex) {
+          const profile: UserProfileRecord = {
+            uid: matched.uid,
+            displayName: matched.displayName,
+            handle: matched.handle,
+            email: matched.email,
+            avatarGem: matched.avatarGem,
+            isGuestPreview: true,
+          };
+          localStorage.setItem(LOCAL_ACTIVE_SESSION_KEY, JSON.stringify(profile));
+          this.userProfile.set(profile);
+          this.themeId.set(profile.avatarGem);
+          this.needsOnboarding.set(false);
+          this.sessionStarted.set(true);
+          if (this.windows().length === 0) {
+            this.openDefaultWorkspaceWindows();
+          }
+          this.atmos.playSpatialTone('open');
+          this.notify('Signed In', `Welcome back, ${profile.displayName}.`, 'success');
+          return;
+        }
+        this.authError.set('Incorrect password for this account.');
+        this.atmos.playSpatialTone('error');
+        return;
+      }
+
+      if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+        this.authError.set('No local account found for that email yet. Switch to Create Account to get started.');
+      } else {
+        this.authError.set(err instanceof Error ? err.message : 'Sign-in failed.');
+      }
       this.atmos.playSpatialTone('error');
     } finally {
+      this.authBusy.set(false);
+    }
+  }
+
+  async createAccountWithEmail(params: {
+    displayName: string;
+    handle: string;
+    email: string;
+    password: string;
+    avatarGem: GemstoneThemeId;
+  }): Promise<void> {
+    if (!this.isBrowser) return;
+    const cleanEmail = params.email.trim().toLowerCase();
+    const cleanName = params.displayName.trim().slice(0, 80) || 'Mahigo Explorer';
+    const cleanHandle =
+      params.handle
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '_')
+        .slice(0, 40) || 'mahigo_user';
+
+    if (!cleanEmail || params.password.length < 6) {
+      this.authError.set('Enter a valid email and a password of at least 6 characters.');
+      return;
+    }
+
+    this.authBusy.set(true);
+    this.authError.set(null);
+    this.creatingEmailAccount = true;
+    try {
+      const {auth} = getFirebaseClients();
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
+      await updateProfile(cred.user, {displayName: cleanName}).catch(() => undefined);
+      this.firebaseUser.set(cred.user);
+      if (cred.user.emailVerified) {
+        await this.completeAccountOnboarding({
+          displayName: cleanName,
+          handle: cleanHandle,
+          avatarGem: params.avatarGem,
+        });
+      } else {
+        const profile: UserProfileRecord = {
+          uid: cred.user.uid,
+          displayName: cleanName,
+          handle: cleanHandle,
+          email: cleanEmail,
+          avatarGem: params.avatarGem,
+          isGuestPreview: true,
+        };
+        this.userProfile.set(profile);
+        this.themeId.set(params.avatarGem);
+        this.needsOnboarding.set(false);
+        this.sessionStarted.set(true);
+        if (this.windows().length === 0) {
+          this.openDefaultWorkspaceWindows();
+        }
+        this.atmos.playSpatialTone('open');
+        this.notify('Account Created', `Welcome to Mahigo Dynami OS, ${cleanName}.`, 'success');
+      }
+    } catch (err) {
+      const code = (err as {code?: string})?.code || '';
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/configuration-not-found' ||
+        code === 'auth/network-request-failed'
+      ) {
+        const existing = this.readLocalAccounts();
+        if (existing.some((a) => a.email === cleanEmail)) {
+          this.authError.set('An account with this email already exists. Switch to Sign In.');
+          this.atmos.playSpatialTone('error');
+          return;
+        }
+        const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+        const saltHex = bytesToHex(saltBytes);
+        const passwordHashHex = await hashPasswordWithSalt(params.password, saltHex);
+        const uid = `local_${bytesToHex(crypto.getRandomValues(new Uint8Array(8)))}`;
+        const stored: LocalStoredAccount = {
+          uid,
+          displayName: cleanName,
+          handle: cleanHandle,
+          email: cleanEmail,
+          avatarGem: params.avatarGem,
+          saltHex,
+          passwordHashHex,
+        };
+        this.saveLocalAccounts([...existing, stored]);
+        const profile: UserProfileRecord = {
+          uid,
+          displayName: cleanName,
+          handle: cleanHandle,
+          email: cleanEmail,
+          avatarGem: params.avatarGem,
+          isGuestPreview: true,
+        };
+        localStorage.setItem(LOCAL_ACTIVE_SESSION_KEY, JSON.stringify(profile));
+        this.userProfile.set(profile);
+        this.themeId.set(params.avatarGem);
+        this.needsOnboarding.set(false);
+        this.sessionStarted.set(true);
+        if (this.windows().length === 0) {
+          this.openDefaultWorkspaceWindows();
+        }
+        this.atmos.playSpatialTone('open');
+        this.notify('Account Created', `Welcome to Mahigo Dynami OS, ${cleanName}.`, 'success');
+      } else {
+        this.authError.set(err instanceof Error ? err.message : 'Account creation failed.');
+        this.atmos.playSpatialTone('error');
+      }
+    } finally {
+      this.creatingEmailAccount = false;
       this.authBusy.set(false);
     }
   }
@@ -520,13 +739,14 @@ export class OsState {
 
   async signOutUser(): Promise<void> {
     if (!this.isBrowser) return;
-    if (this.userProfile()?.isGuestPreview) {
+    localStorage.removeItem(LOCAL_ACTIVE_SESSION_KEY);
+    if (this.userProfile()?.isGuestPreview && !this.firebaseUser()) {
       this.userProfile.set(null);
       this.sessionStarted.set(false);
       return;
     }
     const {auth} = getFirebaseClients();
-    await signOut(auth);
+    await signOut(auth).catch(() => undefined);
     this.sessionStarted.set(false);
     this.userProfile.set(null);
   }
@@ -584,7 +804,8 @@ export class OsState {
     const viewportH = this.isBrowser ? window.innerHeight : 900;
     const width = Math.min(def.defaultWidth, Math.max(360, viewportW - 48));
     const height = Math.min(def.defaultHeight, Math.max(320, viewportH - 128));
-    const x = Math.max(16, Math.min(viewportW - width - 16, 90 + offset));
+    const baseLeft = viewportW >= 1024 ? 228 : 20;
+    const x = Math.max(16, Math.min(viewportW - width - 16, baseLeft + offset));
     const y = Math.max(52, Math.min(viewportH - height - 76, 60 + offset));
 
     const windowId = `win_${appId}_${Date.now().toString(36)}`;

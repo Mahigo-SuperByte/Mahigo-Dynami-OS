@@ -50,13 +50,28 @@ export class AtmosAudio {
   private ambientOscillators: OscillatorNode[] = [];
   private ambientGain: GainNode | null = null;
   private decayTimer: ReturnType<typeof setInterval> | null = null;
+  private userGestureUnlocked = false;
+
+  constructor() {
+    if (this.isBrowser) {
+      const unlock = () => {
+        this.userGestureUnlocked = true;
+        if (this.ctx?.state === 'suspended') {
+          void this.ctx.resume().catch(() => undefined);
+        }
+      };
+      window.addEventListener('pointerdown', unlock, {once: true, capture: true});
+      window.addEventListener('keydown', unlock, {once: true, capture: true});
+    }
+  }
 
   unlockAudio(): void {
+    this.userGestureUnlocked = true;
     this.ensureContext();
   }
 
   private ensureContext(): AudioContext | null {
-    if (!this.isBrowser || !this.enabled()) return null;
+    if (!this.isBrowser || !this.enabled() || !this.userGestureUnlocked) return null;
     if (!this.ctx) {
       const AudioCtor =
         window.AudioContext ||

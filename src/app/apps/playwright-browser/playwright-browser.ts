@@ -71,6 +71,26 @@ interface ContextMenuState {
           >
             <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">refresh</mat-icon>
           </button>
+          <button
+            type="button"
+            (click)="scrollByStep(0, -420)"
+            [disabled]="!sessionId()"
+            class="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-35"
+            aria-label="Scroll page up"
+            title="Scroll Up"
+          >
+            <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">keyboard_arrow_up</mat-icon>
+          </button>
+          <button
+            type="button"
+            (click)="scrollByStep(0, 420)"
+            [disabled]="!sessionId()"
+            class="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-35"
+            aria-label="Scroll page down"
+            title="Scroll Down"
+          >
+            <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">keyboard_arrow_down</mat-icon>
+          </button>
         </div>
 
         <!-- URL Address Form -->
@@ -272,9 +292,13 @@ interface ContextMenuState {
         <!-- Playwright Chromium Viewport -->
         <div
           #viewportContainer
-          class="flex-1 min-w-0 relative overflow-auto flex items-center justify-center bg-black/40 outline-none"
+          class="flex-1 min-w-0 relative overflow-hidden flex items-center justify-center bg-black/40 outline-none touch-none"
           tabindex="0"
           (keydown)="onViewportKeyDown($event)"
+          (wheel)="onViewportWheel($event)"
+          (touchstart)="onViewportTouchStart($event)"
+          (touchmove)="onViewportTouchMove($event)"
+          (touchend)="onViewportTouchEnd()"
         >
           @if (loading() && !screenshotSrc()) {
             <div class="p-8 text-center">
@@ -307,7 +331,6 @@ interface ContextMenuState {
                 (click)="onViewportClick($event)"
                 (keydown.enter)="sendAction({type: 'key', key: 'Enter'})"
                 (contextmenu)="onViewportContextMenu($event)"
-                (wheel)="onViewportWheel($event)"
                 class="max-w-full max-h-full object-contain rounded-lg border shadow-md select-none outline-none"
                 style="border-color: var(--os-border);"
               />
@@ -471,6 +494,14 @@ export class PlaywrightBrowser {
   });
 
   private audioSource: EventSource | null = null;
+  private wheelTimer: ReturnType<typeof setTimeout> | null = null;
+  private wheelInFlight = false;
+  private pendingWheelDx = 0;
+  private pendingWheelDy = 0;
+  private lastWheelX = 600;
+  private lastWheelY = 370;
+  private lastTouchY: number | null = null;
+  private lastTouchX: number | null = null;
 
   appTitle(): string {
     return getAppDefinition(this.appId())?.name ?? 'Playwright Browser';
@@ -498,6 +529,10 @@ export class PlaywrightBrowser {
 
     this.destroyRef.onDestroy(() => {
       window.removeEventListener('click', closeMenu);
+      if (this.wheelTimer) {
+        clearTimeout(this.wheelTimer);
+        this.wheelTimer = null;
+      }
       this.disconnectAudioStream();
       const id = this.sessionId();
       if (id) {
@@ -652,10 +687,10 @@ export class PlaywrightBrowser {
     }
   }
 
-  async sendAction(action: Record<string, unknown>): Promise<void> {
+  async sendAction(action: Record<string, unknown>, quiet = false): Promise<void> {
     const id = this.sessionId();
     if (!id) return;
-    this.loading.set(true);
+    if (!quiet) this.loading.set(true);
     try {
       const res = await fetch(`/api/browser/session/${encodeURIComponent(id)}/action`, {
         method: 'POST',
@@ -682,7 +717,7 @@ export class PlaywrightBrowser {
       this.statusText.set(err instanceof Error ? err.message : 'Action error');
       this.atmos.playSpatialTone('error');
     } finally {
-      this.loading.set(false);
+      if (!quiet) this.loading.set(false);
     }
   }
 
@@ -791,15 +826,95 @@ export class PlaywrightBrowser {
     }
   }
 
+  scrollByStep(deltaX: number, deltaY: number): void {
+    this.atmos.unlockAudio();
+    this.queueWheelDelta(deltaX, deltaY, 600, 370);
+  }
+
+  private queueWheelDelta(deltaX: number, deltaY: number, x: number, y: number): void {
+    this.pendingWheelDx += deltaX;
+    this.pendingWheelDy += deltaY;
+    this.lastWheelX = x;
+    this.lastWheelY = y;
+
+    if (this.wheelInFlight || this.wheelTimer) return;
+    this.wheelTimer = setTimeout(() => {
+      this.wheelTimer = null;
+      void this.flushWheelQueue();
+    }, 65);
+  }
+
+  private async flushWheelQueue(): Promise<void> {
+    if (this.wheelInFlight) return;
+    const dx = Math.round(this.pendingWheelDx);
+    const dy = Math.round(this.pendingWheelDy);
+    this.pendingWheelDx = 0;
+    this.pendingWheelDy = 0;
+    if (dx === 0 && dy === 0) return;
+
+    this.wheelInFlight = true;
+    try {
+      await this.sendAction(
+        {
+          type: 'wheel',
+          deltaX: dx,
+          deltaY: dy,
+          x: this.lastWheelX,
+          y: this.lastWheelY,
+        },
+        true,
+      );
+    } finally {
+      this.wheelInFlight = false;
+      if (Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1) {
+        void this.flushWheelQueue();
+      }
+    }
+  }
+
   onViewportWheel(ev: WheelEvent): void {
+    if (!this.sessionId()) return;
     ev.preventDefault();
-    void this.sendAction({type: 'wheel', deltaX: ev.deltaX, deltaY: ev.deltaY});
+    ev.stopPropagation();
+
+    const multiplier = ev.deltaMode === 1 ? 36 : ev.deltaMode === 2 ? 600 : 1;
+    const dx = ev.deltaX * multiplier;
+    const dy = ev.deltaY * multiplier;
+    const {x, y} = this.mapCoords(ev);
+    this.queueWheelDelta(dx, dy, x || 600, y || 370);
+  }
+
+  onViewportTouchStart(ev: TouchEvent): void {
+    const t = ev.touches[0];
+    if (!t) return;
+    this.lastTouchX = t.clientX;
+    this.lastTouchY = t.clientY;
+  }
+
+  onViewportTouchMove(ev: TouchEvent): void {
+    if (!this.sessionId()) return;
+    const t = ev.touches[0];
+    if (!t || this.lastTouchY === null || this.lastTouchX === null) return;
+    ev.preventDefault();
+    const dx = (this.lastTouchX - t.clientX) * 1.4;
+    const dy = (this.lastTouchY - t.clientY) * 1.4;
+    this.lastTouchX = t.clientX;
+    this.lastTouchY = t.clientY;
+    this.queueWheelDelta(dx, dy, 600, 370);
+  }
+
+  onViewportTouchEnd(): void {
+    this.lastTouchX = null;
+    this.lastTouchY = null;
   }
 
   onViewportKeyDown(ev: KeyboardEvent): void {
-    if (['ArrowDown', 'ArrowUp', 'Enter', 'Backspace', 'Tab', 'Escape'].includes(ev.key)) {
+    if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End', 'Enter', 'Backspace', 'Tab', 'Escape'].includes(ev.key)) {
       ev.preventDefault();
       void this.sendAction({type: 'key', key: ev.key});
+    } else if (ev.key === ' ') {
+      ev.preventDefault();
+      this.scrollByStep(0, ev.shiftKey ? -500 : 500);
     } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey) {
       void this.sendAction({type: 'type', text: ev.key});
     }

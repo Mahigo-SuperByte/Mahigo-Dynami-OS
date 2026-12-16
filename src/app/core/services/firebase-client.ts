@@ -1,5 +1,5 @@
 import {initializeApp, getApp, getApps, type FirebaseApp} from 'firebase/app';
-import {getAuth, GoogleAuthProvider, type Auth} from 'firebase/auth';
+import {getAuth, type Auth} from 'firebase/auth';
 import {doc, getDocFromServer, getFirestore, type Firestore} from 'firebase/firestore';
 import firebaseConfig from '../../../../firebase-applet-config.json';
 
@@ -38,7 +38,6 @@ export function getFirebaseClients(): {
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
-  googleProvider: GoogleAuthProvider;
 } {
   if (!cachedApp) {
     cachedApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -50,15 +49,13 @@ export function getFirebaseClients(): {
     // CRITICAL: Always pass firebaseConfig.firestoreDatabaseId explicitly
     cachedDb = getFirestore(cachedApp, firebaseConfig.firestoreDatabaseId);
   }
-  const googleProvider = new GoogleAuthProvider();
-  googleProvider.setCustomParameters({prompt: 'select_account'});
 
   if (!connectionTested && typeof window !== 'undefined') {
     connectionTested = true;
     void testConnection(cachedDb);
   }
 
-  return {app: cachedApp, auth: cachedAuth, db: cachedDb, googleProvider};
+  return {app: cachedApp, auth: cachedAuth, db: cachedDb};
 }
 
 export async function testConnection(db: Firestore): Promise<void> {

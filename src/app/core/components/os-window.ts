@@ -6,6 +6,7 @@ import {
   PLATFORM_ID,
   inject,
   input,
+  signal,
   viewChild,
 } from '@angular/core';
 import {isPlatformBrowser} from '@angular/common';
@@ -19,6 +20,9 @@ import {getAppDefinition} from '../data/apps-catalog';
   selector: 'app-os-window',
   imports: [MatIconModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:resize)': 'onViewportResize()',
+  },
   template: `
     <section
       #winEl
@@ -27,10 +31,10 @@ import {getAppDefinition} from '../data/apps-catalog';
       class="fixed flex flex-col overflow-hidden border shadow-xl os-surface-transition"
       [class.rounded-2xl]="!win().maximized"
       [class.rounded-none]="win().maximized"
-      [style.left.px]="win().maximized ? 0 : win().x"
-      [style.top.px]="win().maximized ? 44 : win().y"
-      [style.width]="win().maximized ? '100vw' : win().width + 'px'"
-      [style.height]="win().maximized ? 'calc(100vh - 108px)' : win().height + 'px'"
+      [style.left.px]="effectiveLeft()"
+      [style.top.px]="effectiveTop()"
+      [style.width]="effectiveWidth()"
+      [style.height]="effectiveHeight()"
       [style.z-index]="win().zIndex"
       [style.background]="'var(--os-surface)'"
       [style.border-color]="isActive() ? 'var(--os-accent)' : 'var(--os-border)'"
@@ -131,6 +135,35 @@ export class OsWindow implements AfterViewInit {
   readonly os = inject(OsState);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
   private readonly winEl = viewChild<ElementRef<HTMLElement>>('winEl');
+  readonly viewportWidth = signal<number>(this.isBrowser ? window.innerWidth : 1440);
+
+  onViewportResize(): void {
+    if (this.isBrowser) {
+      this.viewportWidth.set(window.innerWidth);
+    }
+  }
+
+  effectiveLeft(): number {
+    if (this.viewportWidth() < 768) return 8;
+    return this.win().maximized ? 0 : this.win().x;
+  }
+
+  effectiveTop(): number {
+    if (this.viewportWidth() < 768) return 48;
+    return this.win().maximized ? 44 : this.win().y;
+  }
+
+  effectiveWidth(): string {
+    const vw = this.viewportWidth();
+    if (vw < 768) return `${Math.max(280, vw - 16)}px`;
+    if (this.win().maximized) return '100vw';
+    return `${Math.min(this.win().width, Math.max(360, vw - this.win().x - 8))}px`;
+  }
+
+  effectiveHeight(): string {
+    if (this.viewportWidth() < 768) return 'calc(100dvh - 124px)';
+    return this.win().maximized ? 'calc(100vh - 108px)' : `${this.win().height}px`;
+  }
 
   ngAfterViewInit(): void {
     if (!this.isBrowser) return;
